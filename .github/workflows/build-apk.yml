@@ -4,8 +4,10 @@ name: Criar APK do EFEMERO PC CLOUD
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
-      - "**.zip"
+      - "*.zip"
       - ".github/workflows/build-apk.yml"
 
 jobs:
@@ -22,27 +24,27 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Preparar Android SDK
+      - name: Configurar Android SDK
         shell: bash
         run: |
           set -e
 
-          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
 
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
 
           if [ -z "$SDKMANAGER" ]; then
             echo "ERRO: sdkmanager não encontrado."
             exit 1
           fi
 
-          echo "SDK Manager: $SDKMANAGER"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
-          yes | "$SDKMANAGER" --licenses || true
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
 
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
@@ -52,26 +54,25 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Encontrar e extrair projeto
+      - name: Extrair projeto
         shell: bash
         run: |
           set -e
 
-          ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
+          ZIP="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
 
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERRO: nenhum ZIP encontrado na raiz do repositório."
+          if [ -z "$ZIP" ]; then
+            echo "ERRO: ZIP não encontrado na raiz."
             exit 1
           fi
 
-          echo "ZIP encontrado: $ZIP_FILE"
           mkdir -p extracted
-          unzip -q "$ZIP_FILE" -d extracted
+          unzip -q "$ZIP" -d extracted
 
           PROJECT="$(find extracted -type f -name pubspec.yaml -printf '%h\n' | head -n 1)"
 
           if [ -z "$PROJECT" ]; then
-            echo "ERRO: pubspec.yaml não encontrado dentro do ZIP."
+            echo "ERRO: pubspec.yaml não encontrado."
             exit 1
           fi
 
@@ -87,56 +88,80 @@ jobs:
           chmod +x tool/bootstrap_android.sh
           ./tool/bootstrap_android.sh
 
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          p = Path("android/app/build.gradle.kts")
-
-          if not p.exists():
-              raise SystemExit("ERRO: android/app/build.gradle.kts não encontrado.")
-
-          content = p.read_text()
-
-          content, count = re.subn(
-              r'(?m)^(\s*compileSdk\s*=\s*).+$',
-              r'\g<1>36',
-              content
-          )
-
-          if count == 0:
-              raise SystemExit("ERRO: não consegui atualizar compileSdk.")
-
-          p.write_text(content)
-
-          if not re.search(r'(?m)^\s*compileSdk\s*=\s*36\s*$', content):
-              raise SystemExit("ERRO: compileSdk não ficou configurado como 36.")
-
-          print("compileSdk configurado corretamente:")
-          for line in content.splitlines():
-              if "compileSdk" in line:
-                  print(line)
-          PY
-
       - name: Instalar dependências Flutter
+        shell: bash
         run: |
+          set -e
           cd "$PROJECT_DIR"
           flutter pub get
 
-      - name: Gerar ícones
+      - name: Corrigir compileSdk de todos os plugins
+        shell: bash
+        run: |
+          set -e
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+
+          roots = [
+              Path(os.environ["PROJECT_DIR"]) / "android",
+              Path.home() / ".pub-cache" / "hosted" / "pub.dev"
+          ]
+
+          total = 0
+
+          for root in roots:
+              if not root.exists():
+                  continue
+
+              for pattern in ("build.gradle", "build.gradle.kts"):
+                  for file in root.rglob(pattern):
+                      try:
+                          original = file.read_text()
+                      except Exception:
+                          continue
+
+                      updated, count = re.subn(
+                          r'(?m)^(\s*(?:compileSdkVersion|compileSdk)\s*(?:=\s*)?).+$',
+                          r'\g<1>36',
+                          original
+                      )
+
+                      if count:
+                          file.write_text(updated)
+                          total += count
+                          print(f"Corrigido: {file}")
+
+          if total == 0:
+              raise SystemExit(
+                  "ERRO: nenhuma configuração compileSdk foi encontrada."
+              )
+
+          print(f"Total de configurações corrigidas: {total}")
+          PY
+
+      - name: Conferir compileSdk
+        shell: bash
         run: |
           cd "$PROJECT_DIR"
-          dart run flutter_launcher_icons
+          grep -R -nE 'compileSdk(Version)?[[:space:]]*(=)?[[:space:]]*36' android
 
-      - name: Compilar APK
+      - name: Gerar APK
+        shell: bash
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
+          set -e
           cd "$PROJECT_DIR"
-          flutter build apk --release
 
-      - name: Salvar APK
+          flutter build apk --release \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+
+      - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
           name: EFEMERO-PC-CLOUD-APK
