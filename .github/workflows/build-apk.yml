@@ -1,0 +1,54 @@
+name: Build EFEMERO PC CLOUD APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar projeto
+        uses: actions/checkout@v4
+
+      - name: Extrair ZIP
+        run: |
+          mkdir project
+          unzip -q efemero-pc-cloud.zip -d project
+          ls project/efemero-pc-cloud
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Compilar APK
+        working-directory: project/efemero-pc-cloud
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          chmod +x tool/bootstrap_android.sh
+          ./tool/bootstrap_android.sh
+          flutter pub get
+          dart run flutter_launcher_icons
+          flutter build apk --release \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: EFEMERO-PC-CLOUD-APK
+          path: project/efemero-pc-cloud/build/app/outputs/flutter-apk/app-release.apk
+          
