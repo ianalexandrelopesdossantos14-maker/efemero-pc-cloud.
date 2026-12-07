@@ -49,7 +49,28 @@ jobs:
         run: |
           chmod +x tool/bootstrap_android.sh
           ./tool/bootstrap_android.sh
-          grep -n "compileSdk" android/app/build.gradle*
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("android/app/build.gradle.kts")
+          s = p.read_text()
+
+          s, n = re.subn(
+              r'(?m)^(\s*compileSdk\s*=\s*)(?:flutter\.compileSdkVersion|\d+)',
+              r'\g<1>36',
+              s
+          )
+
+          if n == 0 and not re.search(r'compileSdk\s*=\s*36', s):
+              raise SystemExit("ERRO: não foi possível atualizar compileSdk")
+
+          p.write_text(s)
+
+          print("Configuração Android:")
+          print([line.strip() for line in s.splitlines() if "compileSdk" in line])
+          PY
 
       - name: Instalar dependências
         working-directory: project/efemero-pc-cloud
@@ -75,6 +96,7 @@ jobs:
         run: |
           test -n "$SUPABASE_URL"
           test -n "$SUPABASE_ANON_KEY"
+
           flutter build apk --release \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
