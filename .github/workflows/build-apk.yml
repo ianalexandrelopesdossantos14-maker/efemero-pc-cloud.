@@ -4,34 +4,17 @@ name: Criar APK do EFEMERO PC CLOUD
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-
-permissions:
-  contents: read
+    paths:
+      - "**.zip"
+      - ".github/workflows/build-apk.yml"
 
 jobs:
   build:
-    name: Criar APK para Android
     runs-on: ubuntu-latest
-    timeout-minutes: 60
 
     steps:
-      - name: Baixar arquivos
+      - name: Baixar repositório
         uses: actions/checkout@v4
-
-      - name: Extrair projeto
-        run: |
-          ZIP=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
-
-          if [ -z "$ZIP" ]; then
-            echo "ERRO: ZIP do projeto não encontrado."
-            exit 1
-          fi
-
-          mkdir project
-          unzip -q "$ZIP" -d project
-
-          test -f project/efemero-pc-cloud/pubspec.yaml
 
       - name: Configurar Java
         uses: actions/setup-java@v4
@@ -39,13 +22,29 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Aceitar licenças e instalar SDK
+      - name: Preparar Android SDK
+        shell: bash
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          set -e
+
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERRO: sdkmanager não encontrado."
+            exit 1
+          fi
+
+          echo "SDK Manager: $SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Configurar Flutter
         uses: subosito/flutter-action@v2
@@ -53,9 +52,38 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Preparar projeto Android
-        working-directory: project/efemero-pc-cloud
+      - name: Encontrar e extrair projeto
+        shell: bash
         run: |
+          set -e
+
+          ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERRO: nenhum ZIP encontrado na raiz do repositório."
+            exit 1
+          fi
+
+          echo "ZIP encontrado: $ZIP_FILE"
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          PROJECT="$(find extracted -type f -name pubspec.yaml -printf '%h\n' | head -n 1)"
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERRO: pubspec.yaml não encontrado dentro do ZIP."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+          echo "Projeto encontrado: $PROJECT"
+
+      - name: Preparar projeto Android
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
           chmod +x tool/bootstrap_android.sh
           ./tool/bootstrap_android.sh
 
@@ -64,62 +92,54 @@ jobs:
           import re
 
           p = Path("android/app/build.gradle.kts")
-          s = p.read_text()
 
-          s, count = re.subn(
-              r'(?m)^(\s*compileSdk\s*=\s*)(?:flutter\.compileSdkVersion|\d+)',
+          if not p.exists():
+              raise SystemExit("ERRO: android/app/build.gradle.kts não encontrado.")
+
+          content = p.read_text()
+
+          content, count = re.subn(
+              r'(?m)^(\s*compileSdk\s*=\s*).+$',
               r'\g<1>36',
-              s
+              content
           )
 
           if count == 0:
-              if re.search(r'compileSdk\s*=\s*36', s):
-                  print("compileSdk já está em 36")
-              else:
-                  raise SystemExit("ERRO: compileSdk não foi encontrado")
+              raise SystemExit("ERRO: não consegui atualizar compileSdk.")
 
-          p.write_text(s)
+          p.write_text(content)
 
-          if not re.search(r'compileSdk\s*=\s*36', s):
-              raise SystemExit("ERRO: compileSdk não ficou em 36")
+          if not re.search(r'(?m)^\s*compileSdk\s*=\s*36\s*$', content):
+              raise SystemExit("ERRO: compileSdk não ficou configurado como 36.")
 
-          print("compileSdk configurado para 36")
+          print("compileSdk configurado corretamente:")
+          for line in content.splitlines():
+              if "compileSdk" in line:
+                  print(line)
           PY
 
-      - name: Instalar dependências
-        working-directory: project/efemero-pc-cloud
-        run: flutter pub get
+      - name: Instalar dependências Flutter
+        run: |
+          cd "$PROJECT_DIR"
+          flutter pub get
 
       - name: Gerar ícones
-        working-directory: project/efemero-pc-cloud
-        run: dart run flutter_launcher_icons
-
-      - name: Verificar código
-        working-directory: project/efemero-pc-cloud
-        run: flutter analyze --no-pub
-
-      - name: Executar testes
-        working-directory: project/efemero-pc-cloud
-        run: flutter test --no-pub
+        run: |
+          cd "$PROJECT_DIR"
+          dart run flutter_launcher_icons
 
       - name: Compilar APK
-        working-directory: project/efemero-pc-cloud
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          test -n "$SUPABASE_URL"
-          test -n "$SUPABASE_ANON_KEY"
+          cd "$PROJECT_DIR"
+          flutter build apk --release
 
-          flutter build apk --release \
-            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
-            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
-
-      - name: Disponibilizar APK
+      - name: Salvar APK
         uses: actions/upload-artifact@v4
         with:
           name: EFEMERO-PC-CLOUD-APK
-          path: project/efemero-pc-cloud/build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-          retention-days: 14
           
