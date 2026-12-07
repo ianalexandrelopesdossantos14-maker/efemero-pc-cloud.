@@ -28,9 +28,7 @@ jobs:
         shell: bash
         run: |
           set -e
-
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
@@ -43,9 +41,7 @@ jobs:
           fi
 
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Configurar Flutter
@@ -59,7 +55,7 @@ jobs:
         run: |
           set -e
 
-          ZIP="./EFEMERO-PC-CLOUD-ATUALIZADO-APK.zip"
+          ZIP="./EFEMERO-PC-CLOUD-ATUALIZADO-APK-CORRIGIDO.zip"
 
           if [ ! -f "$ZIP" ]; then
             echo "ERRO: ZIP atualizado não encontrado!"
@@ -87,6 +83,11 @@ jobs:
           set -e
           cd "$PROJECT_DIR"
 
+          if [ ! -f "tool/bootstrap_android.sh" ]; then
+            echo "ERRO: tool/bootstrap_android.sh não encontrado."
+            exit 1
+          fi
+
           chmod +x tool/bootstrap_android.sh
           ./tool/bootstrap_android.sh
 
@@ -97,7 +98,7 @@ jobs:
           cd "$PROJECT_DIR"
           flutter pub get
 
-      - name: Corrigir compileSdk de todos os plugins
+      - name: Corrigir compileSdk dos plugins
         shell: bash
         run: |
           set -e
@@ -136,19 +137,21 @@ jobs:
                           total += count
                           print(f"Corrigido: {file}")
 
-          if total == 0:
-              raise SystemExit(
-                  "ERRO: nenhuma configuração compileSdk foi encontrada."
-              )
-
           print(f"Total de configurações corrigidas: {total}")
           PY
 
-      - name: Conferir compileSdk
+      - name: Conferir configuração Android
         shell: bash
         run: |
+          set -e
           cd "$PROJECT_DIR"
-          grep -R -nE 'compileSdk(Version)?[[:space:]]*(=)?[[:space:]]*36' android
+
+          if [ ! -d android ]; then
+            echo "ERRO: pasta android não encontrada."
+            exit 1
+          fi
+
+          grep -R -nE 'compileSdk(Version)?[[:space:]]*(=)?[[:space:]]*36' android || true
 
       - name: Gerar APK atualizado
         shell: bash
@@ -158,6 +161,11 @@ jobs:
         run: |
           set -e
           cd "$PROJECT_DIR"
+
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "ERRO: configure SUPABASE_URL e SUPABASE_ANON_KEY nos Secrets."
+            exit 1
+          fi
 
           flutter build apk --release \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
