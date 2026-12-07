@@ -1,64 +1,96 @@
 
-name: Build EFEMERO PC CLOUD IPA
+name: Criar IPA do EFEMERO PC CLOUD
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "*.zip"
+      - ".github/workflows/build-ipa.yml"
 
 permissions:
   contents: read
 
 jobs:
-  build-ios:
-    name: Build iOS
+  build:
     runs-on: macos-15
 
     steps:
-      - name: Checkout repository
+      - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Locate Flutter project
-        run: |
-          if [ -f "pubspec.yaml" ]; then
-            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
-          elif [ -f "efemero-pc-cloud/pubspec.yaml" ]; then
-            echo "PROJECT_DIR=efemero-pc-cloud" >> "$GITHUB_ENV"
-          else
-            echo "Flutter project not found"
-            exit 1
-          fi
-
-      - name: Setup Flutter
+      - name: Configurar Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Generate iOS project
+      - name: Extrair projeto
+        shell: bash
         run: |
+          set -e
+
+          ZIP="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
+
+          if [ -z "$ZIP" ]; then
+            echo "ERRO: ZIP não encontrado na raiz."
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP" -d extracted
+
+          PROJECT="$(find extracted -type f -name pubspec.yaml -exec dirname {} \; | head -n 1)"
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERRO: pubspec.yaml não encontrado."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+          echo "Projeto encontrado: $PROJECT"
+
+      - name: Preparar estrutura iOS
+        shell: bash
+        run: |
+          set -e
           cd "$PROJECT_DIR"
           flutter create --platforms=ios .
 
-      - name: Install dependencies
+      - name: Instalar dependências Flutter
+        shell: bash
         run: |
+          set -e
           cd "$PROJECT_DIR"
           flutter pub get
 
-      - name: Build iOS without signing
+      - name: Instalar dependências iOS
+        shell: bash
         run: |
+          set -e
           cd "$PROJECT_DIR"
-          flutter build ios --release --no-codesign
+          cd ios
+          pod install
 
-      - name: Package iOS build
+      - name: Gerar IPA
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
+          set -e
           cd "$PROJECT_DIR"
-          mkdir -p "$GITHUB_WORKSPACE/ios-build"
-          cp -R build/ios/iphoneos/Runner.app \
-            "$GITHUB_WORKSPACE/ios-build/"
 
-      - name: Upload iOS artifact
+          flutter build ipa --release --no-codesign \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+
+      - name: Publicar IPA
         uses: actions/upload-artifact@v4
         with:
-          name: EFEMERO-PC-CLOUD-IOS-UNSIGNED
-          path: ios-build/
+          name: EFEMERO-PC-CLOUD-IPA-UNSIGNED
+          path: ${{ env.PROJECT_DIR }}/build/ios/ipa/*.ipa
           if-no-files-found: error
           
