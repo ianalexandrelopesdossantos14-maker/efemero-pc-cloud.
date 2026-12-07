@@ -54,22 +54,24 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Extrair projeto
+      - name: Extrair projeto atualizado
         shell: bash
         run: |
           set -e
 
-          ZIP="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
+          ZIP="./EFEMERO-PC-CLOUD-ATUALIZADO-APK.zip"
 
-          if [ -z "$ZIP" ]; then
-            echo "ERRO: ZIP não encontrado na raiz."
+          if [ ! -f "$ZIP" ]; then
+            echo "ERRO: ZIP atualizado não encontrado!"
+            echo "Arquivos disponíveis:"
+            ls -lah
             exit 1
           fi
 
           mkdir -p extracted
           unzip -q "$ZIP" -d extracted
 
-          PROJECT="$(find extracted -type f -name pubspec.yaml -printf '%h\n' | head -n 1)"
+          PROJECT="$(find extracted -type f -name pubspec.yaml -exec dirname {} \; | head -n 1)"
 
           if [ -z "$PROJECT" ]; then
             echo "ERRO: pubspec.yaml não encontrado."
@@ -148,7 +150,7 @@ jobs:
           cd "$PROJECT_DIR"
           grep -R -nE 'compileSdk(Version)?[[:space:]]*(=)?[[:space:]]*36' android
 
-      - name: Gerar APK
+      - name: Gerar APK atualizado
         shell: bash
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -161,10 +163,10 @@ jobs:
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
 
-      - name: Publicar APK
+      - name: Publicar APK atualizado
         uses: actions/upload-artifact@v4
         with:
-          name: EFEMERO-PC-CLOUD-APK
+          name: EFEMERO-PC-CLOUD-APK-ATUALIZADO
           path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           
