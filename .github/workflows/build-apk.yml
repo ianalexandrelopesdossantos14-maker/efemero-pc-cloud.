@@ -33,16 +33,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar Android SDK 36
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
       - name: Configurar Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-
-      - name: Instalar Android SDK 36
-        run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Preparar Android
         working-directory: project/efemero-pc-cloud
@@ -67,9 +70,7 @@ jobs:
               raise SystemExit("ERRO: não foi possível atualizar compileSdk")
 
           p.write_text(s)
-
-          print("Configuração Android:")
-          print([line.strip() for line in s.splitlines() if "compileSdk" in line])
+          print("Configuração:", [line.strip() for line in s.splitlines() if "compileSdk" in line])
           PY
 
       - name: Instalar dependências
