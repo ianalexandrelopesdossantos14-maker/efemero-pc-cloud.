@@ -1,0 +1,64 @@
+
+name: Build EFEMERO PC CLOUD IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: Build iOS
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate Flutter project
+        run: |
+          if [ -f "pubspec.yaml" ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          elif [ -f "efemero-pc-cloud/pubspec.yaml" ]; then
+            echo "PROJECT_DIR=efemero-pc-cloud" >> "$GITHUB_ENV"
+          else
+            echo "Flutter project not found"
+            exit 1
+          fi
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate iOS project
+        run: |
+          cd "$PROJECT_DIR"
+          flutter create --platforms=ios .
+
+      - name: Install dependencies
+        run: |
+          cd "$PROJECT_DIR"
+          flutter pub get
+
+      - name: Build iOS without signing
+        run: |
+          cd "$PROJECT_DIR"
+          flutter build ios --release --no-codesign
+
+      - name: Package iOS build
+        run: |
+          cd "$PROJECT_DIR"
+          mkdir -p "$GITHUB_WORKSPACE/ios-build"
+          cp -R build/ios/iphoneos/Runner.app \
+            "$GITHUB_WORKSPACE/ios-build/"
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EFEMERO-PC-CLOUD-IOS-UNSIGNED
+          path: ios-build/
+          if-no-files-found: error
+          
