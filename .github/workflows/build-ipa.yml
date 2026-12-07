@@ -28,69 +28,54 @@ jobs:
           cache: true
 
       - name: Extrair projeto
-        shell: bash
         run: |
           set -e
-
           ZIP="$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)"
-
-          if [ -z "$ZIP" ]; then
-            echo "ERRO: ZIP não encontrado na raiz."
-            exit 1
-          fi
-
+          test -n "$ZIP"
           mkdir -p extracted
           unzip -q "$ZIP" -d extracted
 
           PROJECT="$(find extracted -type f -name pubspec.yaml -exec dirname {} \; | head -n 1)"
-
-          if [ -z "$PROJECT" ]; then
-            echo "ERRO: pubspec.yaml não encontrado."
-            exit 1
-          fi
-
+          test -n "$PROJECT"
           echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
-          echo "Projeto encontrado: $PROJECT"
 
-      - name: Preparar estrutura iOS
-        shell: bash
+      - name: Preparar iOS
         run: |
           set -e
           cd "$PROJECT_DIR"
-          flutter create --platforms=ios .
+          chmod +x tool/bootstrap_ios.sh
+          ./tool/bootstrap_ios.sh
 
-      - name: Instalar dependências Flutter
-        shell: bash
+      - name: Instalar dependências
         run: |
-          set -e
           cd "$PROJECT_DIR"
           flutter pub get
-
-      - name: Instalar dependências iOS
-        shell: bash
-        run: |
-          set -e
-          cd "$PROJECT_DIR"
           cd ios
           pod install
 
-      - name: Gerar IPA
-        shell: bash
+      - name: Compilar iOS
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          set -e
           cd "$PROJECT_DIR"
-
-          flutter build ipa --release --no-codesign \
+          flutter build ios --release --no-codesign \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+
+      - name: Empacotar IPA
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+          mkdir -p "$GITHUB_WORKSPACE/ipa/Payload"
+          cp -R build/ios/iphoneos/Runner.app "$GITHUB_WORKSPACE/ipa/Payload/"
+          cd "$GITHUB_WORKSPACE/ipa"
+          zip -qry "$GITHUB_WORKSPACE/EFEMERO-PC-CLOUD.ipa" Payload
 
       - name: Publicar IPA
         uses: actions/upload-artifact@v4
         with:
-          name: EFEMERO-PC-CLOUD-IPA-UNSIGNED
-          path: ${{ env.PROJECT_DIR }}/build/ios/ipa/*.ipa
+          name: EFEMERO-PC-CLOUD-IPA
+          path: EFEMERO-PC-CLOUD.ipa
           if-no-files-found: error
           
