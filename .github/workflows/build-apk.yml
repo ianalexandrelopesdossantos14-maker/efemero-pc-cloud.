@@ -1,3 +1,4 @@
+
 name: Build EFEMERO PC CLOUD APK
 
 on:
@@ -6,20 +7,25 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+
     steps:
-      - name: Baixar projeto
+      - name: Baixar arquivos
         uses: actions/checkout@v4
 
-      - name: Extrair ZIP
+      - name: Extrair projeto
         run: |
+          ZIP=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          test -n "$ZIP"
           mkdir project
-          unzip -q efemero-pc-cloud.zip -d project
-          ls project/efemero-pc-cloud
+          unzip -q "$ZIP" -d project
+          test -f project/efemero-pc-cloud/pubspec.yaml
 
       - name: Configurar Java
         uses: actions/setup-java@v4
@@ -27,10 +33,39 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Instalar Flutter
+      - name: Configurar Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
+
+      - name: Instalar Android SDK 36
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Preparar Android
+        working-directory: project/efemero-pc-cloud
+        run: |
+          chmod +x tool/bootstrap_android.sh
+          ./tool/bootstrap_android.sh
+          grep -n "compileSdk" android/app/build.gradle*
+
+      - name: Instalar dependências
+        working-directory: project/efemero-pc-cloud
+        run: flutter pub get
+
+      - name: Gerar ícones
+        working-directory: project/efemero-pc-cloud
+        run: dart run flutter_launcher_icons
+
+      - name: Verificar código
+        working-directory: project/efemero-pc-cloud
+        run: flutter analyze --no-pub
+
+      - name: Executar testes
+        working-directory: project/efemero-pc-cloud
+        run: flutter test --no-pub
 
       - name: Compilar APK
         working-directory: project/efemero-pc-cloud
@@ -38,10 +73,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          chmod +x tool/bootstrap_android.sh
-          ./tool/bootstrap_android.sh
-          flutter pub get
-          dart run flutter_launcher_icons
+          test -n "$SUPABASE_URL"
+          test -n "$SUPABASE_ANON_KEY"
           flutter build apk --release \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
             --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
@@ -51,4 +84,6 @@ jobs:
         with:
           name: EFEMERO-PC-CLOUD-APK
           path: project/efemero-pc-cloud/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
           
