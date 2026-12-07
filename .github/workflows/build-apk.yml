@@ -1,5 +1,5 @@
 
-name: Build EFEMERO PC CLOUD APK
+name: Criar APK do EFEMERO PC CLOUD
 
 on:
   workflow_dispatch:
@@ -11,9 +11,9 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Criar APK para Android
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Baixar arquivos
@@ -21,10 +21,16 @@ jobs:
 
       - name: Extrair projeto
         run: |
-          ZIP=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
-          test -n "$ZIP"
+          ZIP=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERRO: ZIP do projeto não encontrado."
+            exit 1
+          fi
+
           mkdir project
           unzip -q "$ZIP" -d project
+
           test -f project/efemero-pc-cloud/pubspec.yaml
 
       - name: Configurar Java
@@ -36,10 +42,10 @@ jobs:
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Instalar Android SDK 36
+      - name: Aceitar licenças e instalar SDK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Configurar Flutter
         uses: subosito/flutter-action@v2
@@ -47,7 +53,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Preparar Android
+      - name: Preparar projeto Android
         working-directory: project/efemero-pc-cloud
         run: |
           chmod +x tool/bootstrap_android.sh
@@ -60,17 +66,24 @@ jobs:
           p = Path("android/app/build.gradle.kts")
           s = p.read_text()
 
-          s, n = re.subn(
+          s, count = re.subn(
               r'(?m)^(\s*compileSdk\s*=\s*)(?:flutter\.compileSdkVersion|\d+)',
               r'\g<1>36',
               s
           )
 
-          if n == 0 and not re.search(r'compileSdk\s*=\s*36', s):
-              raise SystemExit("ERRO: não foi possível atualizar compileSdk")
+          if count == 0:
+              if re.search(r'compileSdk\s*=\s*36', s):
+                  print("compileSdk já está em 36")
+              else:
+                  raise SystemExit("ERRO: compileSdk não foi encontrado")
 
           p.write_text(s)
-          print("Configuração:", [line.strip() for line in s.splitlines() if "compileSdk" in line])
+
+          if not re.search(r'compileSdk\s*=\s*36', s):
+              raise SystemExit("ERRO: compileSdk não ficou em 36")
+
+          print("compileSdk configurado para 36")
           PY
 
       - name: Instalar dependências
