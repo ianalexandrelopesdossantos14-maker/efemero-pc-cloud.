@@ -1,14 +1,14 @@
 
-name: Criar APK do EFEMERO PC CLOUD
+name: Criar APK - EFEMERO PC CLOUD
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
-    paths:
-      - "*.zip"
-      - ".github/workflows/build-apk.yml"
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -24,66 +24,63 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Configurar Android SDK
-        shell: bash
-        run: |
-          set -e
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
-
-          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERRO: sdkmanager não encontrado."
-            exit 1
-          fi
-
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
-
       - name: Configurar Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Extrair projeto atualizado
+      - name: Localizar e extrair projeto atualizado
         shell: bash
         run: |
           set -e
 
-          ZIP="./EFEMERO-PC-CLOUD-PROJETO-PREPARADO.zip"
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
 
-          if [ ! -f "$ZIP" ]; then
-            echo "ERRO: ZIP atualizado não encontrado!"
-            echo "Arquivos disponíveis:"
-            ls -lah
-            exit 1
-          fi
+          archives = []
 
-          mkdir -p extracted
-          unzip -q "$ZIP" -d extracted
+          for file in Path(".").glob("*.zip"):
+              try:
+                  with zipfile.ZipFile(file) as archive:
+                      names = archive.namelist()
+                      if any(name.endswith("/pubspec.yaml") or name == "pubspec.yaml" for name in names):
+                          archives.append(file)
+              except Exception:
+                  continue
 
-          PROJECT="$(find extracted -type f -name pubspec.yaml -exec dirname {} \; | head -n 1)"
+          if not archives:
+              raise SystemExit("ERRO: nenhum ZIP contendo pubspec.yaml foi encontrado.")
+
+          archives.sort(key=lambda f: f.stat().st_size, reverse=True)
+          selected = archives[0]
+
+          print(f"ZIP selecionado: {selected}")
+          with zipfile.ZipFile(selected) as archive:
+              archive.extractall("extracted")
+          PY
+
+          PROJECT="$(find extracted -type f -name pubspec.yaml -print -quit)"
 
           if [ -z "$PROJECT" ]; then
-            echo "ERRO: pubspec.yaml não encontrado."
+            echo "ERRO: pubspec.yaml não encontrado depois da extração."
             exit 1
           fi
 
-          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
-          echo "Projeto encontrado: $PROJECT"
+          PROJECT_DIR="$(dirname "$PROJECT")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Preparar projeto Android
+          echo "Projeto encontrado em: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - name: Preparar Android
         shell: bash
         run: |
           set -e
           cd "$PROJECT_DIR"
 
-          if [ ! -f "tool/bootstrap_android.sh" ]; then
+          if [ ! -f tool/bootstrap_android.sh ]; then
             echo "ERRO: tool/bootstrap_android.sh não encontrado."
             exit 1
           fi
@@ -91,73 +88,31 @@ jobs:
           chmod +x tool/bootstrap_android.sh
           ./tool/bootstrap_android.sh
 
-      - name: Instalar dependências Flutter
-        shell: bash
+      - name: Instalar dependências
         run: |
-          set -e
           cd "$PROJECT_DIR"
           flutter pub get
 
-      - name: Corrigir compileSdk dos plugins
-        shell: bash
+      - name: Gerar ícones
         run: |
-          set -e
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          import re
-
-          roots = [
-              Path(os.environ["PROJECT_DIR"]) / "android",
-              Path.home() / ".pub-cache" / "hosted" / "pub.dev"
-          ]
-
-          total = 0
-
-          for root in roots:
-              if not root.exists():
-                  continue
-
-              for pattern in ("build.gradle", "build.gradle.kts"):
-                  for file in root.rglob(pattern):
-                      try:
-                          original = file.read_text()
-                      except Exception:
-                          continue
-
-                      updated, count = re.subn(
-                          r'(?m)^(\s*(?:compileSdkVersion|compileSdk)\s*(?:=\s*)?).+$',
-                          r'\g<1>36',
-                          original
-                      )
-
-                      if count:
-                          file.write_text(updated)
-                          total += count
-                          print(f"Corrigido: {file}")
-
-          print(f"Total de configurações corrigidas: {total}")
-          PY
-
-      - name: Conferir configuração Android
-        shell: bash
-        run: |
-          set -e
           cd "$PROJECT_DIR"
+          dart run flutter_launcher_icons
 
-          if [ ! -d android ]; then
-            echo "ERRO: pasta android não encontrada."
-            exit 1
-          fi
+      - name: Analisar código
+        run: |
+          cd "$PROJECT_DIR"
+          flutter analyze --no-fatal-infos
 
-          grep -R -nE 'compileSdk(Version)?[[:space:]]*(=)?[[:space:]]*36' android || true
+      - name: Executar testes
+        run: |
+          cd "$PROJECT_DIR"
+          flutter test --no-pub
 
-      - name: Gerar APK atualizado
-        shell: bash
+      - name: Compilar APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
         run: |
           set -e
           cd "$PROJECT_DIR"
@@ -169,12 +124,24 @@ jobs:
 
           flutter build apk --release \
             --dart-define=SUPABASE_URL="$SUPABASE_URL" \
-            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+            --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \
+            --dart-define=GIPHY_API_KEY="$GIPHY_API_KEY"
 
-      - name: Publicar APK atualizado
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "$GITHUB_WORKSPACE/EFEMERO-PC-CLOUD.apk"
+
+      - name: Disponibilizar APK
         uses: actions/upload-artifact@v4
         with:
-          name: EFEMERO-PC-CLOUD-APK-ATUALIZADO
-          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          name: EFEMERO-PC-CLOUD-APK
+          path: EFEMERO-PC-CLOUD.apk
           if-no-files-found: error
+
+      - name: Publicar Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: EFÊMERO PC CLOUD - Build ${{ github.run_number }}
+          files: EFEMERO-PC-CLOUD.apk
+          make_latest: true
           
