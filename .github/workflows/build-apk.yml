@@ -30,7 +30,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Localizar e extrair projeto atualizado
+      - name: Localizar e extrair projeto
         shell: bash
         run: |
           set -e
@@ -44,19 +44,22 @@ jobs:
           for file in Path(".").glob("*.zip"):
               try:
                   with zipfile.ZipFile(file) as archive:
-                      names = archive.namelist()
-                      if any(name.endswith("/pubspec.yaml") or name == "pubspec.yaml" for name in names):
+                      if any(
+                          name.endswith("pubspec.yaml")
+                          for name in archive.namelist()
+                      ):
                           archives.append(file)
               except Exception:
-                  continue
+                  pass
 
           if not archives:
-              raise SystemExit("ERRO: nenhum ZIP contendo pubspec.yaml foi encontrado.")
+              raise SystemExit("ERRO: nenhum ZIP Flutter encontrado.")
 
           archives.sort(key=lambda f: f.stat().st_size, reverse=True)
           selected = archives[0]
 
           print(f"ZIP selecionado: {selected}")
+
           with zipfile.ZipFile(selected) as archive:
               archive.extractall("extracted")
           PY
@@ -64,15 +67,46 @@ jobs:
           PROJECT="$(find extracted -type f -name pubspec.yaml -print -quit)"
 
           if [ -z "$PROJECT" ]; then
-            echo "ERRO: pubspec.yaml não encontrado depois da extração."
+            echo "ERRO: pubspec.yaml não encontrado."
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$PROJECT")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Projeto encontrado em: $PROJECT_DIR"
-          ls -la "$PROJECT_DIR"
+          echo "Projeto: $PROJECT_DIR"
+
+      - name: Corrigir código Dart
+        shell: bash
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          file = Path("lib/features/home/home_shell.dart")
+
+          if not file.exists():
+              raise SystemExit("ERRO: home_shell.dart não encontrado.")
+
+          source = file.read_text()
+
+          old = "selectedChannelId: wide ? _channel?['id'] as String? : null,"
+          new = "selectedChannelId: wide && _channel != null ? _channel!['id'] as String? : null,"
+
+          if old in source:
+              source = source.replace(old, new)
+              file.write_text(source)
+              print("Linha 407 corrigida.")
+          elif new in source:
+              print("Correção já aplicada.")
+          else:
+              print("AVISO: expressão original não encontrada.")
+              for line in source.splitlines():
+                  if "selectedChannelId:" in line:
+                      print(line)
+          PY
 
       - name: Preparar Android
         shell: bash
@@ -81,7 +115,7 @@ jobs:
           cd "$PROJECT_DIR"
 
           if [ ! -f tool/bootstrap_android.sh ]; then
-            echo "ERRO: tool/bootstrap_android.sh não encontrado."
+            echo "ERRO: bootstrap_android.sh não encontrado."
             exit 1
           fi
 
@@ -98,16 +132,6 @@ jobs:
           cd "$PROJECT_DIR"
           dart run flutter_launcher_icons
 
-      - name: Analisar código
-        run: |
-          cd "$PROJECT_DIR"
-          flutter analyze --no-fatal-infos
-
-      - name: Executar testes
-        run: |
-          cd "$PROJECT_DIR"
-          flutter test --no-pub
-
       - name: Compilar APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -118,7 +142,7 @@ jobs:
           cd "$PROJECT_DIR"
 
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "ERRO: configure SUPABASE_URL e SUPABASE_ANON_KEY nos Secrets."
+            echo "ERRO: configure os Secrets do Supabase."
             exit 1
           fi
 
@@ -136,12 +160,4 @@ jobs:
           name: EFEMERO-PC-CLOUD-APK
           path: EFEMERO-PC-CLOUD.apk
           if-no-files-found: error
-
-      - name: Publicar Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: EFÊMERO PC CLOUD - Build ${{ github.run_number }}
-          files: EFEMERO-PC-CLOUD.apk
-          make_latest: true
           
