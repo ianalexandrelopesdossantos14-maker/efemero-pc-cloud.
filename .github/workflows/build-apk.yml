@@ -8,7 +8,7 @@ on:
       - main
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -30,53 +30,50 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Localizar e extrair projeto
+      - name: Localizar projeto
         shell: bash
         run: |
           set -e
 
-          python3 - <<'PY'
+          if [ -f "pubspec.yaml" ]; then
+            PROJECT_DIR="."
+          else
+            python3 - <<'PY'
           import zipfile
           from pathlib import Path
 
           archives = []
-
           for file in Path(".").glob("*.zip"):
               try:
-                  with zipfile.ZipFile(file) as archive:
-                      if any(
-                          name.endswith("pubspec.yaml")
-                          for name in archive.namelist()
-                      ):
+                  with zipfile.ZipFile(file) as z:
+                      if any(Path(n).name == "pubspec.yaml" for n in z.namelist()):
                           archives.append(file)
               except Exception:
                   pass
 
           if not archives:
-              raise SystemExit("ERRO: nenhum ZIP Flutter encontrado.")
+              raise SystemExit("ERRO: nenhum ZIP com projeto Flutter encontrado.")
 
           archives.sort(key=lambda f: f.stat().st_size, reverse=True)
           selected = archives[0]
+          print("ZIP selecionado:", selected)
 
-          print(f"ZIP selecionado: {selected}")
-
-          with zipfile.ZipFile(selected) as archive:
-              archive.extractall("extracted")
+          with zipfile.ZipFile(selected) as z:
+              z.extractall("extracted")
           PY
 
-          PROJECT="$(find extracted -type f -name pubspec.yaml -print -quit)"
-
-          if [ -z "$PROJECT" ]; then
-            echo "ERRO: pubspec.yaml não encontrado."
-            exit 1
+            PROJECT_FILE="$(find extracted -name pubspec.yaml -print -quit)"
+            if [ -z "$PROJECT_FILE" ]; then
+              echo "ERRO: pubspec.yaml não encontrado."
+              exit 1
+            fi
+            PROJECT_DIR="$(dirname "$PROJECT_FILE")"
           fi
 
-          PROJECT_DIR="$(dirname "$PROJECT")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Projeto localizado: $PROJECT_DIR"
 
-          echo "Projeto: $PROJECT_DIR"
-
-      - name: Corrigir código Dart
+      - name: Corrigir expressão Dart
         shell: bash
         run: |
           set -e
@@ -96,16 +93,12 @@ jobs:
           new = "selectedChannelId: wide && _channel != null ? _channel!['id'] as String? : null,"
 
           if old in source:
-              source = source.replace(old, new)
-              file.write_text(source)
-              print("Linha 407 corrigida.")
+              file.write_text(source.replace(old, new))
+              print("Expressão corrigida.")
           elif new in source:
-              print("Correção já aplicada.")
+              print("Expressão já corrigida.")
           else:
-              print("AVISO: expressão original não encontrada.")
-              for line in source.splitlines():
-                  if "selectedChannelId:" in line:
-                      print(line)
+              print("AVISO: expressão não encontrada.")
           PY
 
       - name: Preparar Android
@@ -114,13 +107,12 @@ jobs:
           set -e
           cd "$PROJECT_DIR"
 
-          if [ ! -f tool/bootstrap_android.sh ]; then
-            echo "ERRO: bootstrap_android.sh não encontrado."
-            exit 1
+          if [ -f tool/bootstrap_android.sh ]; then
+            chmod +x tool/bootstrap_android.sh
+            ./tool/bootstrap_android.sh
+          else
+            flutter create --platforms=android .
           fi
-
-          chmod +x tool/bootstrap_android.sh
-          ./tool/bootstrap_android.sh
 
       - name: Instalar dependências
         run: |
@@ -132,7 +124,7 @@ jobs:
           cd "$PROJECT_DIR"
           dart run flutter_launcher_icons
 
-      - name: Compilar APK
+      - name: Compilar APK Release
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -142,7 +134,7 @@ jobs:
           cd "$PROJECT_DIR"
 
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "ERRO: configure os Secrets do Supabase."
+            echo "ERRO: configure SUPABASE_URL e SUPABASE_ANON_KEY nos Secrets."
             exit 1
           fi
 
