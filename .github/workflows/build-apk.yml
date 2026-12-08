@@ -55,7 +55,7 @@ jobs:
         run: |
           set -e
 
-          ZIP="./EFEMERO-PC-CLOUD-ATUALIZADO-APK-CORRIGIDO.zip"
+          ZIP="./EFEMERO-PC-CLOUD-PROJETO-PREPARADO.zip"
 
           if [ ! -f "$ZIP" ]; then
             echo "ERRO: ZIP atualizado não encontrado!"
